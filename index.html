@@ -1,0 +1,1575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hangman • English House 101</title>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            brand: {
+              indigo: '#4f46e5',
+              orange: '#ea580c',
+              emerald: '#059669'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- PeerJS via CDN for Zero-Cost WebRTC Peer-to-Peer Multiplayer -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- MQTT.js via CDN for reliable instant WebSocket multiplayer -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background: radial-gradient(circle at top left, #eef2ff 0%, #f8fafc 45%, #fff7ed 100%);
+      min-height: 100vh;
+    }
+
+    /* Smooth card lift & pop animations */
+    .pop-in {
+      animation: popIn 0.25s ease-out forwards;
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.96) translateY(6px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    /* Keyboard key styling */
+    .key-btn {
+      transition: transform 0.08s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .key-btn:active:not(:disabled) {
+      transform: scale(0.92);
+    }
+
+    /* Active team glow */
+    .team-active-A { box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.35), 0 10px 25px -5px rgba(79, 70, 229, 0.15); }
+    .team-active-B { box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.35), 0 10px 25px -5px rgba(234, 88, 12, 0.15); }
+    .team-active-C { box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.35), 0 10px 25px -5px rgba(5, 150, 105, 0.15); }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+  </style>
+</head>
+<body class="text-slate-800 antialiased">
+
+  <!-- Toast Notification Banner (never uses alert/confirm) -->
+  <div id="toast" class="fixed top-4 right-4 z-50 hidden max-w-sm rounded-2xl bg-slate-900 text-white px-4 py-3 shadow-xl border border-slate-700 flex items-center gap-3 text-sm font-medium pop-in">
+    <span id="toast-icon" class="text-lg">✨</span>
+    <span id="toast-msg">Notification</span>
+  </div>
+
+  <!-- Main Container -->
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col gap-4 sm:gap-5">
+
+    <!-- Header / Branding -->
+    <header class="bg-white/90 backdrop-blur rounded-2xl shadow-sm border border-slate-200/80 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-indigo-600 to-indigo-500 text-white flex items-center justify-center shadow-md shadow-indigo-200">
+          <!-- Minimal Hangman Icon SVG -->
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 20h12M8 20V4h8v3"/>
+            <circle cx="16" cy="9.5" r="2.2"/>
+            <path d="M16 11.7v4.3M13.8 13.5h4.4"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 leading-none">Hangman</h1>
+          <p class="text-xs sm:text-sm font-medium text-slate-500 mt-1">by English House 101 • Ahmad Dahlan (Alan)</p>
+        </div>
+      </div>
+
+      <!-- Connection Status & Room Code Badge -->
+      <div id="header-room-info" class="hidden flex-wrap items-center gap-2">
+        <span id="conn-badge" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          Live
+        </span>
+        <div class="flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-1.5">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-indigo-500">Room</span>
+          <span id="header-room-code" class="font-mono font-extrabold text-sm text-indigo-900 tracking-wider">EH-0000</span>
+        </div>
+        <button id="btn-copy-link-header" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition flex items-center gap-1.5">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          Copy Link
+        </button>
+        <button id="btn-leave-room" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold transition">
+          Leave
+        </button>
+      </div>
+    </header>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 1: LANDING / CREATE OR JOIN ROOM                     -->
+    <!-- ========================================================= -->
+    <main id="view-landing" class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 items-stretch pop-in">
+      <!-- Host Card -->
+      <section id="host-card" class="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 sm:p-7 flex flex-col justify-between gap-5">
+        <div>
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold mb-3">
+            Host / Teacher
+          </div>
+          <h2 class="text-xl font-extrabold text-slate-900">Create a Classroom Room</h2>
+          <p class="text-sm text-slate-500 mt-1">Host up to 8 students online via a temporary shareable link. Divide automatically into 2 teams (1v1 or groups) or 3 teams.</p>
+
+          <div class="mt-5 space-y-4">
+            <div>
+              <label for="host-name" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Your Name</label>
+              <input id="host-name" type="text" maxlength="20" placeholder="e.g., Alan (Teacher)" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Team Mode</label>
+                <select id="host-team-mode" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="2" selected>2 Teams (incl. 1v1)</option>
+                  <option value="3">3 Teams (Groups)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Your Role</label>
+                <select id="host-role" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="moderator" selected>Teacher / Moderator</option>
+                  <option value="player">Play in a Team</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-create-room" class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm sm:text-base shadow-lg shadow-indigo-200 transition flex items-center justify-center gap-2">
+          <span>Create Room & Get Link</span>
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </button>
+      </section>
+
+      <!-- Join Card -->
+      <section id="join-card" class="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 sm:p-7 flex flex-col justify-between gap-5">
+        <div>
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 text-orange-700 text-xs font-bold mb-3">
+            Student / Player
+          </div>
+          <h2 class="text-xl font-extrabold text-slate-900">Join a Game Room</h2>
+          <p class="text-sm text-slate-500 mt-1">Enter your name and the room code shared by your teacher. You’ll automatically be placed on a balanced team.</p>
+
+          <div class="mt-5 space-y-4">
+            <div>
+              <label for="join-name" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Your Name</label>
+              <input id="join-name" type="text" maxlength="20" placeholder="e.g., Sarah" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500" />
+            </div>
+
+            <div>
+              <label for="join-code" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Room Code</label>
+              <input id="join-code" type="text" maxlength="10" placeholder="e.g., EH-1234" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono font-bold uppercase tracking-widest focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500" />
+              <p id="invite-detected-note" class="hidden text-xs font-semibold text-emerald-600 mt-1.5">
+                Invite link detected! Just enter your name and tap Join Room.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-join-room" class="w-full py-3.5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-200 transition flex items-center justify-center gap-2">
+          <span>Join Room</span>
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
+        </button>
+      </section>
+    </main>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 2: ROOM / LOBBY & ACTIVE GAME                        -->
+    <!-- ========================================================= -->
+    <main id="view-room" class="hidden flex-col gap-4 sm:gap-5 pop-in">
+
+      <!-- Top Row: Team Scoreboard Cards (2 or 3 Teams) -->
+      <section id="teams-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+        <!-- Rendered dynamically by JS -->
+      </section>
+
+      <!-- Host Controls Bar (Only visible to Host) -->
+      <section id="host-panel" class="hidden bg-white rounded-3xl shadow-sm border border-indigo-200/80 p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-1 rounded-lg bg-indigo-100 text-indigo-700 text-xs font-extrabold uppercase tracking-wider">Host Controls</span>
+            <span id="player-count-label" class="text-xs font-semibold text-slate-500">0 / 8 players</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btn-toggle-team-mode" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+              Switch to 3 Teams
+            </button>
+            <button id="btn-shuffle-teams" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold transition">
+              🔀 Shuffle Teams
+            </button>
+            <button id="btn-skip-turn" class="hidden px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold transition">
+              ⏭ Next Turn
+            </button>
+          </div>
+        </div>
+
+        <!-- Word Setup Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 pt-4 items-end">
+          <div class="md:col-span-2">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Difficulty</label>
+            <select id="setup-difficulty" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+              <option value="easy">Easy (7 tries)</option>
+              <option value="medium" selected>Medium (6 tries)</option>
+              <option value="hard">Hard (5 tries)</option>
+            </select>
+          </div>
+
+          <div class="md:col-span-3">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Preset Category</label>
+            <select id="setup-preset" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+              <option value="Animals">Animals</option>
+              <option value="Countries">Countries</option>
+              <option value="Everyday Objects">Everyday Objects</option>
+              <option value="Food & Drinks">Food & Drinks</option>
+              <option value="School & Jobs">School & Jobs</option>
+              <option value="Technology">Technology</option>
+              <option value="__custom__">✨ Custom Category…</option>
+            </select>
+          </div>
+
+          <div class="md:col-span-4">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Type Custom Category (Auto-Generate)</label>
+            <div class="flex gap-1.5">
+              <input id="setup-custom-category" type="text" placeholder="e.g., Fruits, Hobbies, IELTS" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+              <button id="btn-generate-word" class="shrink-0 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition">
+                Generate
+              </button>
+            </div>
+          </div>
+
+          <div class="md:col-span-3">
+            <button id="btn-start-round" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md shadow-emerald-200 transition">
+              ▶ Start Round
+            </button>
+          </div>
+        </div>
+
+        <!-- Secret Word & Hint Preview (Visible only to Host for quick editing) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-100">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+              Secret Word (Hidden — Fair Play Mode)
+            </label>
+            <div class="flex gap-1.5">
+              <input id="setup-secret-word" type="password" readonly placeholder="Click Generate for a mystery word" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono font-bold uppercase tracking-wider focus:outline-none cursor-not-allowed" />
+              <span class="shrink-0 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold flex items-center gap-1">
+                🔒 Locked
+              </span>
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+              Clue / Hint (Revealed only via Show Hint button)
+            </label>
+            <input id="setup-hint" type="password" readonly placeholder="Auto-generated with the word…" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none cursor-not-allowed" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Main Game Board -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+
+        <!-- Left: SVG Hangman Canvas + Wrong Guesses -->
+        <div class="lg:col-span-4 bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 flex flex-col items-center justify-between gap-4">
+          <div class="w-full flex items-center justify-between">
+            <span id="badge-difficulty" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 uppercase tracking-wider">Medium</span>
+            <span id="badge-tries" class="text-xs font-bold text-slate-600">0 / 6 wrong</span>
+          </div>
+
+          <!-- Responsive Progressive SVG Hangman -->
+          <div class="w-full max-w-[240px] aspect-square flex items-center justify-center">
+            <svg id="hangman-svg" viewBox="0 0 220 220" class="w-full h-full">
+              <!-- Gallows (Always visible) -->
+              <line x1="25" y1="200" x2="125" y2="200" stroke="#334155" stroke-width="6" stroke-linecap="round" />
+              <line x1="65" y1="200" x2="65" y2="25" stroke="#334155" stroke-width="6" stroke-linecap="round" />
+              <line x1="65" y1="25" x2="150" y2="25" stroke="#334155" stroke-width="6" stroke-linecap="round" />
+              <line x1="65" y1="55" x2="95" y2="25" stroke="#334155" stroke-width="4" stroke-linecap="round" />
+
+              <!-- Part 1: Rope -->
+              <line id="hm-rope" class="hidden" x1="150" y1="25" x2="150" y2="52" stroke="#64748b" stroke-width="4" stroke-linecap="round" />
+              <!-- Part 2: Head -->
+              <circle id="hm-head" class="hidden" cx="150" cy="70" r="18" fill="#fef3c7" stroke="#1e293b" stroke-width="4.5" />
+              <!-- Part 3: Body -->
+              <line id="hm-body" class="hidden" x1="150" y1="88" x2="150" y2="140" stroke="#1e293b" stroke-width="4.5" stroke-linecap="round" />
+              <!-- Part 4: Left Arm -->
+              <line id="hm-larm" class="hidden" x1="150" y1="102" x2="122" y2="122" stroke="#1e293b" stroke-width="4.5" stroke-linecap="round" />
+              <!-- Part 5: Right Arm -->
+              <line id="hm-rarm" class="hidden" x1="150" y1="102" x2="178" y2="122" stroke="#1e293b" stroke-width="4.5" stroke-linecap="round" />
+              <!-- Part 6: Left Leg -->
+              <line id="hm-lleg" class="hidden" x1="150" y1="140" x2="128" y2="174" stroke="#1e293b" stroke-width="4.5" stroke-linecap="round" />
+              <!-- Part 7: Right Leg -->
+              <line id="hm-rleg" class="hidden" x1="150" y1="140" x2="172" y2="174" stroke="#1e293b" stroke-width="4.5" stroke-linecap="round" />
+
+              <!-- Sad face eyes on loss -->
+              <g id="hm-dead-face" class="hidden" stroke="#dc2626" stroke-width="2.5" stroke-linecap="round">
+                <line x1="141" y1="64" x2="146" y2="69" /><line x1="146" y1="64" x2="141" y2="69" />
+                <line x1="154" y1="64" x2="159" y2="69" /><line x1="159" y1="64" x2="154" y2="69" />
+                <path d="M143 79 Q150 74 157 79" fill="none" />
+              </g>
+            </svg>
+          </div>
+
+          <!-- Wrong letters chips -->
+          <div class="w-full text-center">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Wrong Letters</p>
+            <div id="wrong-letters" class="min-h-[30px] flex flex-wrap justify-center gap-1.5">
+              <span class="text-xs text-slate-300 italic">None yet</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Category, Word Mask, Hint & Keyboard -->
+        <div class="lg:col-span-8 bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 sm:p-6 flex flex-col justify-between gap-5">
+
+          <!-- Category & Turn Status -->
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Category:</span>
+              <span id="game-category" class="px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs sm:text-sm font-extrabold">Waiting to start</span>
+            </div>
+
+            <div id="turn-banner" class="px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold bg-slate-100 text-slate-600">
+              Lobby — Waiting for Host
+            </div>
+          </div>
+
+          <!-- Word Display -->
+          <div class="my-2 sm:my-4 flex flex-col items-center justify-center gap-4">
+            <div id="word-mask" class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 min-h-[64px]">
+              <p class="text-slate-400 text-sm sm:text-base font-medium text-center">
+                Share the room link with your students. When everyone is in, the host clicks <strong>Start Round</strong>!
+              </p>
+            </div>
+
+            <!-- Guess Full Word (Only available on each team's first turn) -->
+            <div id="guess-word-container" class="hidden w-full max-w-md flex-col items-center gap-1.5">
+              <div class="flex w-full gap-2">
+                <input id="guess-word-input" type="text" placeholder="Type full word to guess…" class="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/40 px-3 py-2 text-sm font-mono font-bold uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <button id="btn-guess-word" class="shrink-0 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition">
+                  Guess Word
+                </button>
+              </div>
+              <p class="text-[11px] font-semibold text-indigo-600">
+                ⚡ First-turn bonus chance! You can guess the full word once.
+              </p>
+            </div>
+
+            <!-- Hint Toggle -->
+            <div id="hint-container" class="hidden flex-col items-center gap-1.5">
+              <button id="btn-toggle-hint" class="px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold transition">
+                💡 Show Hint
+              </button>
+              <p id="hint-text" class="hidden text-xs sm:text-sm text-amber-900 bg-amber-50/80 px-4 py-1.5 rounded-xl border border-amber-200 text-center font-medium"></p>
+            </div>
+          </div>
+
+          <!-- A-Z On-Screen Keyboard -->
+          <div class="space-y-2">
+            <div id="keyboard" class="grid grid-cols-7 sm:grid-cols-9 md:grid-cols-13 gap-1.5 sm:gap-2">
+              <!-- Generated by JS -->
+            </div>
+            <p id="keyboard-tip" class="text-center text-[11px] font-medium text-slate-400">
+              You can tap letters above or type directly on your keyboard when it’s your team’s turn.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- END OF ROUND MODAL                                        -->
+  <!-- ========================================================= -->
+  <div id="round-modal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full p-6 text-center space-y-5 pop-in">
+      <div id="modal-emoji" class="text-5xl">🎉</div>
+      <div>
+        <h3 id="modal-title" class="text-2xl font-extrabold text-slate-900">Round Over!</h3>
+        <p id="modal-subtitle" class="text-sm text-slate-500 mt-1">Team A wins this round!</p>
+      </div>
+
+      <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">The word was</p>
+        <p id="modal-word" class="text-2xl sm:text-3xl font-mono font-black tracking-widest text-indigo-700 mt-1">APPLE</p>
+      </div>
+
+      <div id="modal-scores" class="grid grid-cols-2 gap-2"></div>
+
+      <!-- Host Action Buttons -->
+      <div id="modal-host-actions" class="hidden flex-col gap-2">
+        <button id="btn-modal-next" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md transition">
+          Next Round (Keep Scores)
+        </button>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-modal-rematch" class="py-2.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 font-bold text-xs transition">
+            Rematch (Reset Scores)
+          </button>
+          <button id="btn-modal-close" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition">
+            Close
+          </button>
+        </div>
+      </div>
+
+      <p id="modal-guest-note" class="hidden text-xs font-medium text-slate-400">
+        Waiting for the host to start the next round…
+      </p>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- APPLICATION LOGIC (PeerJS + State Sync + Word Bank)       -->
+  <!-- ========================================================= -->
+  <script>
+    /*************************************************************
+     * 1. RICH OFFLINE WORD BANK (by Category & Difficulty)
+     *************************************************************/
+    const WORD_BANK = {
+      'Animals': {
+        easy: [
+          { word: 'CAT', hint: 'A small pet that says meow.' },
+          { word: 'DOG', hint: 'A loyal pet that barks.' },
+          { word: 'LION', hint: 'Known as the king of the jungle.' },
+          { word: 'FROG', hint: 'A green amphibian that jumps.' },
+          { word: 'DUCK', hint: 'A bird that swims and quacks.' },
+          { word: 'BEAR', hint: 'A large furry mammal that loves honey.' },
+          { word: 'WOLF', hint: 'A wild relative of the dog.' }
+        ],
+        medium: [
+          { word: 'GIRAFFE', hint: 'Tallest land animal with a long neck.' },
+          { word: 'DOLPHIN', hint: 'An intelligent marine mammal.' },
+          { word: 'PENGUIN', hint: 'A flightless bird living in the cold.' },
+          { word: 'MONKEY', hint: 'Loves climbing trees and bananas.' },
+          { word: 'RABBIT', hint: 'Has long ears and hops quickly.' },
+          { word: 'TURTLE', hint: 'Carries a hard shell on its back.' }
+        ],
+        hard: [
+          { word: 'CHAMELEON', hint: 'A lizard that changes color.' },
+          { word: 'KANGAROO', hint: 'Carries its baby in a pouch.' },
+          { word: 'CROCODILE', hint: 'Large reptile with powerful jaws.' },
+          { word: 'HIPPOPOTAMUS', hint: 'Massive river mammal in Africa.' },
+          { word: 'PORCUPINE', hint: 'Covered in sharp protective quills.' }
+        ]
+      },
+      'Countries': {
+        easy: [
+          { word: 'JAPAN', hint: 'Land of the Rising Sun.' },
+          { word: 'INDIA', hint: 'Home to the Taj Mahal.' },
+          { word: 'ITALY', hint: 'Shaped like a boot, famous for pizza.' },
+          { word: 'SPAIN', hint: 'Known for flamenco and tapas.' },
+          { word: 'EGYPT', hint: 'Famous for ancient pyramids.' },
+          { word: 'CHILE', hint: 'A long narrow country in South America.' }
+        ],
+        medium: [
+          { word: 'BRAZIL', hint: 'Largest country in South America.' },
+          { word: 'CANADA', hint: 'Famous for maple syrup and cold winters.' },
+          { word: 'FRANCE', hint: 'Home to the Eiffel Tower.' },
+          { word: 'GERMANY', hint: 'Known for engineering and Berlin.' },
+          { word: 'VIETNAM', hint: 'Southeast Asian nation famous for pho.' },
+          { word: 'MOROCCO', hint: 'North African country with colorful markets.' }
+        ],
+        hard: [
+          { word: 'INDONESIA', hint: 'The largest archipelago in the world.' },
+          { word: 'AUSTRALIA', hint: 'Both a country and a continent.' },
+          { word: 'ARGENTINA', hint: 'Famous for tango and Messi.' },
+          { word: 'SWITZERLAND', hint: 'Known for the Alps, watches, and chocolate.' },
+          { word: 'PHILIPPINES', hint: 'An island country in Southeast Asia.' }
+        ]
+      },
+      'Everyday Objects': {
+        easy: [
+          { word: 'BOOK', hint: 'You read stories or learn from it.' },
+          { word: 'CHAIR', hint: 'You sit on it at a desk.' },
+          { word: 'LAMP', hint: 'Gives light in a room.' },
+          { word: 'SPOON', hint: 'Used to eat soup.' },
+          { word: 'CLOCK', hint: 'Shows the time on the wall.' },
+          { word: 'KEY', hint: 'Opens a locked door.' }
+        ],
+        medium: [
+          { word: 'MIRROR', hint: 'Shows your reflection.' },
+          { word: 'PILLOW', hint: 'Soft cushion for your head in bed.' },
+          { word: 'WALLET', hint: 'Holds your money and ID cards.' },
+          { word: 'BOTTLE', hint: 'Container for water or juice.' },
+          { word: 'SCISSORS', hint: 'Tool with two blades for cutting paper.' },
+          { word: 'BACKPACK', hint: 'Bag carried on your shoulders.' }
+        ],
+        hard: [
+          { word: 'UMBRELLA', hint: 'Protects you from the rain.' },
+          { word: 'CALCULATOR', hint: 'Helps solve math problems quickly.' },
+          { word: 'TOOTHBRUSH', hint: 'Used every morning and night for teeth.' },
+          { word: 'HEADPHONES', hint: 'Worn over ears to listen privately.' },
+          { word: 'THERMOMETER', hint: 'Measures temperature or fever.' }
+        ]
+      },
+      'Food & Drinks': {
+        easy: [
+          { word: 'PIZZA', hint: 'Round flatbread with cheese and toppings.' },
+          { word: 'APPLE', hint: 'A crunchy red or green fruit.' },
+          { word: 'RICE', hint: 'A staple grain eaten daily in Asia.' },
+          { word: 'BREAD', hint: 'Baked dough used for sandwiches.' },
+          { word: 'MILK', hint: 'A white drink from cows.' },
+          { word: 'SOUP', hint: 'Warm liquid dish eaten with a spoon.' }
+        ],
+        medium: [
+          { word: 'NOODLES', hint: 'Long thin strips cooked in broth.' },
+          { word: 'BANANA', hint: 'A curved yellow fruit.' },
+          { word: 'COFFEE', hint: 'Popular morning drink with caffeine.' },
+          { word: 'BURGER', hint: 'A patty served inside a bun.' },
+          { word: 'PANCAKE', hint: 'Flat round breakfast cake with syrup.' },
+          { word: 'CHEESE', hint: 'Dairy food made from milk.' }
+        ],
+        hard: [
+          { word: 'CHOCOLATE', hint: 'Sweet brown treat made from cacao.' },
+          { word: 'STRAWBERRY', hint: 'Small red berry with seeds outside.' },
+          { word: 'SPAGHETTI', hint: 'Classic long Italian pasta.' },
+          { word: 'WATERMELON', hint: 'Large juicy fruit with green rind.' },
+          { word: 'CROISSANT', hint: 'Flaky crescent-shaped French pastry.' }
+        ]
+      },
+      'School & Jobs': {
+        easy: [
+          { word: 'DESK', hint: 'Table where students sit and write.' },
+          { word: 'CHEF', hint: 'Cooks food in a restaurant.' },
+          { word: 'NURSE', hint: 'Cares for patients in a hospital.' },
+          { word: 'PILOT', hint: 'Flies an airplane.' },
+          { word: 'MATH', hint: 'Subject about numbers and shapes.' },
+          { word: 'TEST', hint: 'Measures what you learned in class.' }
+        ],
+        medium: [
+          { word: 'TEACHER', hint: 'Helps students learn in class.' },
+          { word: 'LIBRARY', hint: 'Quiet room filled with books.' },
+          { word: 'STUDENT', hint: 'Person who studies at school.' },
+          { word: 'DOCTOR', hint: 'Examines and treats sick people.' },
+          { word: 'HISTORY', hint: 'Study of past events.' },
+          { word: 'PENCIL', hint: 'Used for writing and can be erased.' }
+        ],
+        hard: [
+          { word: 'ARCHITECT', hint: 'Designs buildings and houses.' },
+          { word: 'DICTIONARY', hint: 'Book that explains word meanings.' },
+          { word: 'JOURNALIST', hint: 'Writes news reports and articles.' },
+          { word: 'WHITEBOARD', hint: 'Teachers write on it with markers.' },
+          { word: 'MATHEMATICS', hint: 'Full name for the study of numbers.' }
+        ]
+      },
+      'Technology': {
+        easy: [
+          { word: 'WIFI', hint: 'Wireless internet connection.' },
+          { word: 'APP', hint: 'Short for software application.' },
+          { word: 'CODE', hint: 'Instructions written for computers.' },
+          { word: 'MOUSE', hint: 'Used to click on a computer screen.' },
+          { word: 'PHONE', hint: 'Device in your pocket for calls.' }
+        ],
+        medium: [
+          { word: 'LAPTOP', hint: 'A portable personal computer.' },
+          { word: 'CAMERA', hint: 'Takes photos and videos.' },
+          { word: 'SCREEN', hint: 'Displays images and text.' },
+          { word: 'ROUTER', hint: 'Device that broadcasts Wi-Fi.' },
+          { word: 'TABLET', hint: 'Flat touchscreen bigger than a phone.' }
+        ],
+        hard: [
+          { word: 'KEYBOARD', hint: 'Used for typing letters and numbers.' },
+          { word: 'PASSWORD', hint: 'Secret code to protect your account.' },
+          { word: 'ALGORITHM', hint: 'Step-by-step problem-solving instructions.' },
+          { word: 'MICROPHONE', hint: 'Captures your voice during calls.' },
+          { word: 'SMARTPHONE', hint: 'Mobile phone that runs apps and internet.' }
+        ]
+      }
+    };
+
+    // Extra keyword bank for instant offline custom category matching
+    const EXTRA_CUSTOM_BANK = {
+      fruit: [
+        { word: 'MANGO', hint: 'Sweet tropical orange fruit.' },
+        { word: 'GRAPE', hint: 'Small fruit that grows in bunches.' },
+        { word: 'PAPAYA', hint: 'Tropical fruit with black seeds inside.' },
+        { word: 'PINEAPPLE', hint: 'Spiky tropical fruit with yellow flesh.' }
+      ],
+      hobby: [
+        { word: 'READING', hint: 'Enjoying books in your free time.' },
+        { word: 'CYCLING', hint: 'Riding a bicycle for fun or exercise.' },
+        { word: 'PAINTING', hint: 'Creating art with brushes and color.' },
+        { word: 'COOKING', hint: 'Preparing delicious meals in the kitchen.' }
+      ],
+      sport: [
+        { word: 'SOCCER', hint: 'Most popular sport played with a round ball.' },
+        { word: 'TENNIS', hint: 'Played with rackets over a net.' },
+        { word: 'BADMINTON', hint: 'Uses a racket and a shuttlecock.' },
+        { word: 'SWIMMING', hint: 'Moving through water in a pool.' }
+      ],
+      ielts: [
+        { word: 'ENVIRONMENT', hint: 'The natural world around us.' },
+        { word: 'EDUCATION', hint: 'The process of teaching and learning.' },
+        { word: 'GLOBALIZATION', hint: 'Worldwide connection of cultures and trade.' },
+        { word: 'SUSTAINABLE', hint: 'Able to continue without harming nature.' }
+      ]
+    };
+
+    const MAX_TRIES = { easy: 7, medium: 6, hard: 5 };
+    const TEAM_META = {
+      A: { name: 'Team A', color: 'indigo', bg: 'bg-indigo-50', border: 'border-indigo-200', text: 'text-indigo-700', badge: 'bg-indigo-600 text-white', ring: 'team-active-A' },
+      B: { name: 'Team B', color: 'orange', bg: 'bg-orange-50', border: 'border-orange-200', text: 'text-orange-700', badge: 'bg-orange-500 text-white', ring: 'team-active-B' },
+      C: { name: 'Team C', color: 'emerald', bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-700', badge: 'bg-emerald-600 text-white', ring: 'team-active-C' }
+    };
+
+    /*************************************************************
+     * 2. GLOBAL STATE (Host is Single Source of Truth)
+     *************************************************************/
+    let peer = null;
+    let isHost = false;
+    let myId = null;
+    let myName = '';
+    let roomCode = '';
+    let mqttClient = null;
+    let hostConn = null;        // Guest -> Host connection
+    let guestConns = {};        // Host -> { peerId: DataConnection }
+    let hintVisibleLocally = false;
+    let isLocalDemo = false;    // Fallback when WebSockets are blocked (e.g., Canvas preview)
+
+    let state = {
+      phase: 'lobby',           // 'lobby' | 'playing' | 'won' | 'lost'
+      teamMode: 2,              // 2 or 3
+      difficulty: 'medium',     // 'easy' | 'medium' | 'hard'
+      category: 'Animals',
+      word: '',                 // Only sent to guests when round ends!
+      wordMask: [],             // Array of revealed letters / '_' / ' '
+      hint: '',
+      guessedLetters: [],       // All guessed uppercase letters
+      wrongLetters: [],
+      maxWrong: 6,
+      turnTeam: 'A',            // 'A' | 'B' | 'C'
+      teamTurns: { A: 0, B: 0, C: 0 }, // Track turns per team for first-turn full-word guess
+      winnerTeam: null,         // 'A' | 'B' | 'C' | null
+      scores: { A: 0, B: 0, C: 0 },
+      players: []               // [{ id, name, team: 'A'|'B'|'C'|'MOD', isHost }]
+    };
+    let lastNotifiedTurnKey = '';
+
+    /*************************************************************
+     * 3. DOM HELPERS & TOAST
+     *************************************************************/
+    const $ = (id) => document.getElementById(id);
+
+    let toastTimer = null;
+    function showToast(msg, icon = '✨') {
+      $('toast-msg').textContent = msg;
+      $('toast-icon').textContent = icon;
+      $('toast').classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 3200);
+    }
+
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = 'EH-';
+      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      return code;
+    }
+
+    function peerIdFromCode(code) {
+      return 'eh101-hangman-' + code.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    }
+
+    function buildInviteUrl() {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', roomCode);
+      return url.toString();
+    }
+
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('Invite link copied! Paste it in Zoom chat.', '🔗');
+      } catch (e) {
+        showToast('Could not copy automatically. Code: ' + roomCode, '⚠️');
+      }
+      document.body.removeChild(ta);
+    }
+
+    /*************************************************************
+     * 4. TEAM LOGIC (Balanced Round-Robin for 2 or 3 Teams)
+     *************************************************************/
+    function activeTeamKeys() {
+      return state.teamMode === 3 ? ['A', 'B', 'C'] : ['A', 'B'];
+    }
+
+    function getLeastPopulatedTeam() {
+      const keys = activeTeamKeys();
+      const counts = { A: 0, B: 0, C: 0 };
+      state.players.forEach((p) => {
+        if (keys.includes(p.team)) counts[p.team]++;
+      });
+      return keys.reduce((best, k) => (counts[k] < counts[best] ? k : best), keys[0]);
+    }
+
+    function rebalanceAllPlayers(shuffle = false) {
+      const keys = activeTeamKeys();
+      const playing = state.players.filter((p) => p.team !== 'MOD');
+      if (shuffle) {
+        for (let i = playing.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [playing[i], playing[j]] = [playing[j], playing[i]];
+        }
+      }
+      playing.forEach((p, idx) => {
+        p.team = keys[idx % keys.length];
+      });
+      if (!keys.includes(state.turnTeam)) state.turnTeam = 'A';
+    }
+
+    function cyclePlayerTeam(playerId) {
+      if (!isHost) return;
+      const p = state.players.find((x) => x.id === playerId);
+      if (!p || p.team === 'MOD') return;
+      const keys = activeTeamKeys();
+      const nextIdx = (keys.indexOf(p.team) + 1) % keys.length;
+      p.team = keys[nextIdx];
+      broadcastState();
+      render();
+    }
+
+    function advanceTurn() {
+      const keys = activeTeamKeys();
+      const idx = keys.indexOf(state.turnTeam);
+      state.turnTeam = keys[(idx + 1) % keys.length];
+    }
+
+    /*************************************************************
+     * 5. WORD GENERATION (Offline Bank + Custom Keyword Matcher)
+     *************************************************************/
+    function pickRandom(arr) {
+      return arr[Math.floor(Math.random() * arr.length)];
+    }
+
+    function cleanWord(str) {
+      return str.toUpperCase().replace(/[^A-Z ]/g, '').trim().replace(/\s+/g, ' ');
+    }
+
+    function generateOfflineWord(categoryName, difficulty) {
+      // 1. Exact preset match
+      if (WORD_BANK[categoryName]) {
+        const list = WORD_BANK[categoryName][difficulty] || WORD_BANK[categoryName].medium;
+        return { category: categoryName, ...pickRandom(list) };
+      }
+
+      // 2. Smart keyword match for custom categories
+      const lower = categoryName.toLowerCase();
+      for (const key of Object.keys(EXTRA_CUSTOM_BANK)) {
+        if (lower.includes(key)) {
+          return { category: categoryName, ...pickRandom(EXTRA_CUSTOM_BANK[key]) };
+        }
+      }
+
+      // 3. Fallback across all preset categories filtered by difficulty
+      const all = [];
+      Object.values(WORD_BANK).forEach((cat) => {
+        (cat[difficulty] || []).forEach((item) => all.push(item));
+      });
+      return { category: categoryName || 'General', ...pickRandom(all) };
+    }
+
+    async function handleGenerateWord() {
+      const preset = $('setup-preset').value;
+      const custom = $('setup-custom-category').value.trim();
+      const difficulty = $('setup-difficulty').value;
+      const category = (preset === '__custom__' || custom) ? (custom || 'General') : preset;
+
+      const btn = $('btn-generate-word');
+      btn.disabled = true;
+      btn.textContent = '…';
+
+      let chosen = null;
+
+      // Optional Gemini API auto-generation for custom categories if key is available in runtime
+      if (custom && typeof fetch === 'function') {
+        try {
+          const apiKey = '';
+          if (apiKey) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+            const prompt = `Give ONE English vocabulary word (letters only, no hyphens) for the category "${custom}" at "${difficulty}" difficulty (easy: 3-5 letters, medium: 6-8 letters, hard: 9+ letters). Also provide a short 1-sentence clue. Return ONLY JSON: {"word":"...","hint":"..."}`;
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { responseMimeType: 'application/json' }
+              })
+            });
+            const data = await res.json();
+            const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (txt) {
+              const parsed = JSON.parse(txt);
+              if (parsed.word) chosen = { category, word: cleanWord(parsed.word), hint: parsed.hint || '' };
+            }
+          }
+        } catch (_) {
+          // Gracefully fall back to built-in offline bank
+        }
+      }
+
+      if (!chosen) chosen = generateOfflineWord(category, difficulty);
+
+      $('setup-secret-word').value = chosen.word;
+      $('setup-hint').value = chosen.hint || '';
+      btn.disabled = false;
+      btn.textContent = 'Generate';
+      showToast(`Mystery word ready for ${chosen.category}! (Hidden for fair play)`, '🔒');
+    }
+
+    /*************************************************************
+     * 6. NETWORKING (MQTT over WebSockets — Reliable & Instant)
+     *************************************************************/
+    const MQTT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
+    const topicHost = (code) => `eh101/hangman/${code.toUpperCase()}/host`;
+    const topicState = (code) => `eh101/hangman/${code.toUpperCase()}/state`;
+
+    function sanitizedStateForGuests() {
+      const revealWord = state.phase === 'won' || state.phase === 'lost';
+      return {
+        ...state,
+        word: revealWord ? state.word : '' // Never leak secret word during play!
+      };
+    }
+
+    function broadcastState() {
+      if (!isHost || isLocalDemo || !mqttClient) return;
+      const payload = JSON.stringify({ type: 'STATE', state: sanitizedStateForGuests() });
+      try {
+        mqttClient.publish(topicState(roomCode), payload, { qos: 0, retain: true });
+      } catch (_) {}
+    }
+
+    function enterLocalDemoMode(reason) {
+      isLocalDemo = true;
+      myId = 'local-host';
+      state.players = [
+        { id: myId, name: myName, team: $('host-role').value === 'moderator' ? 'MOD' : 'A', isHost: true },
+        { id: 'demo-a', name: 'Sample Student 1', team: 'A', isHost: false },
+        { id: 'demo-b', name: 'Sample Student 2', team: 'B', isHost: false }
+      ];
+      if (state.teamMode === 3) {
+        state.players.push({ id: 'demo-c', name: 'Sample Student 3', team: 'C', isHost: false });
+      }
+
+      $('view-landing').classList.add('hidden');
+      $('view-room').classList.remove('hidden');
+      $('view-room').classList.add('flex');
+      $('header-room-info').classList.remove('hidden');
+      $('header-room-info').classList.add('flex');
+      $('header-room-code').textContent = roomCode;
+      $('host-panel').classList.remove('hidden');
+      $('conn-badge').innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500"></span> Local Demo`;
+      $('conn-badge').className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200';
+
+      $('btn-create-room').disabled = false;
+      $('btn-create-room').textContent = 'Create Room & Get Link';
+
+      handleGenerateWord();
+      render();
+      showToast(reason || 'Preview blocks WebSockets — switched to Local Demo Mode. Online multiplayer works on Netlify!', '🧪');
+    }
+
+    function createRoom() {
+      const name = $('host-name').value.trim() || 'Teacher';
+      const teamMode = parseInt($('host-team-mode').value, 10) || 2;
+      const role = $('host-role').value;
+
+      myName = name;
+      isHost = true;
+      isLocalDemo = false;
+      roomCode = generateRoomCode();
+      state.teamMode = teamMode;
+      myId = 'host-' + Math.random().toString(36).slice(2, 9);
+
+      $('btn-create-room').disabled = true;
+      $('btn-create-room').textContent = 'Creating Room…';
+
+      if (typeof mqtt === 'undefined') {
+        enterLocalDemoMode('MQTT unavailable — running in Local Demo Mode.');
+        return;
+      }
+
+      try {
+        mqttClient = mqtt.connect(MQTT_BROKER, {
+          clientId: 'eh101-' + myId,
+          clean: true,
+          reconnectPeriod: 3000,
+          connectTimeout: 8000
+        });
+      } catch (err) {
+        enterLocalDemoMode('WebSockets blocked in preview — running in Local Demo Mode.');
+        return;
+      }
+
+      let opened = false;
+      mqttClient.on('connect', () => {
+        if (opened) return;
+        opened = true;
+        mqttClient.subscribe(topicHost(roomCode), (err) => {
+          if (err) return showToast('Subscribe error: ' + err.message, '⚠️');
+
+          state.players = [{
+            id: myId,
+            name: myName,
+            team: role === 'moderator' ? 'MOD' : 'A',
+            isHost: true
+          }];
+
+          $('view-landing').classList.add('hidden');
+          $('view-room').classList.remove('hidden');
+          $('view-room').classList.add('flex');
+          $('header-room-info').classList.remove('hidden');
+          $('header-room-info').classList.add('flex');
+          $('header-room-code').textContent = roomCode;
+          $('host-panel').classList.remove('hidden');
+
+          handleGenerateWord();
+          broadcastState();
+          render();
+          showToast('Room ready! Share the link with students.', '🚀');
+        });
+      });
+
+      mqttClient.on('message', (topic, message) => {
+        if (topic !== topicHost(roomCode)) return;
+        try {
+          const msg = JSON.parse(message.toString());
+          handleHostMessage(msg);
+        } catch (_) {}
+      });
+
+      mqttClient.on('error', (err) => {
+        if (!opened) {
+          enterLocalDemoMode('WebSockets blocked in preview — running in Local Demo Mode.');
+        } else {
+          showToast('Connection hiccup: ' + (err?.message || 'reconnecting'), '⚠️');
+        }
+      });
+    }
+
+    function joinRoom() {
+      const name = $('join-name').value.trim();
+      const code = $('join-code').value.trim().toUpperCase();
+
+      if (!name) return showToast('Please enter your name first!', '✍️');
+      if (!code) return showToast('Please enter the room code!', '🔑');
+
+      myName = name;
+      isHost = false;
+      roomCode = code;
+      myId = 'guest-' + Math.random().toString(36).slice(2, 9);
+
+      $('btn-join-room').disabled = true;
+      $('btn-join-room').textContent = 'Connecting…';
+
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch (_) {}
+      }
+
+      try {
+        mqttClient = mqtt.connect(MQTT_BROKER, {
+          clientId: 'eh101-' + myId,
+          clean: true,
+          reconnectPeriod: 3000,
+          connectTimeout: 8000
+        });
+      } catch (err) {
+        showToast('WebSockets are blocked in this preview. Deploy to Netlify to join online rooms!', '⚠️');
+        $('btn-join-room').disabled = false;
+        $('btn-join-room').textContent = 'Join Room';
+        return;
+      }
+
+      const connectTimer = setTimeout(() => {
+        showToast('Connection timed out. Check the room code or make sure the host tab is still open.', '⚠️');
+        $('btn-join-room').disabled = false;
+        $('btn-join-room').textContent = 'Join Room';
+        try { mqttClient.end(true); } catch (_) {}
+      }, 12000);
+
+      mqttClient.on('connect', () => {
+        mqttClient.subscribe(topicState(roomCode), (err) => {
+          if (err) {
+            clearTimeout(connectTimer);
+            showToast('Failed to join room ' + roomCode, '⚠️');
+            $('btn-join-room').disabled = false;
+            $('btn-join-room').textContent = 'Join Room';
+            return;
+          }
+          // Announce join to host
+          mqttClient.publish(
+            topicHost(roomCode),
+            JSON.stringify({ type: 'JOIN', id: myId, name: myName })
+          );
+        });
+      });
+
+      mqttClient.on('message', (topic, message) => {
+        if (topic !== topicState(roomCode)) return;
+        try {
+          const msg = JSON.parse(message.toString());
+          if (msg.type === 'STATE') {
+            clearTimeout(connectTimer);
+            const wasLobby = state.phase === 'lobby';
+            state = msg.state;
+            if (wasLobby && state.phase === 'playing') hintVisibleLocally = false;
+
+            $('view-landing').classList.add('hidden');
+            $('view-room').classList.remove('hidden');
+            $('view-room').classList.add('flex');
+            $('header-room-info').classList.remove('hidden');
+            $('header-room-info').classList.add('flex');
+            $('header-room-code').textContent = roomCode;
+            render();
+          } else if (msg.type === 'ERROR' && msg.targetId === myId) {
+            clearTimeout(connectTimer);
+            showToast(msg.message, '⚠️');
+            $('btn-join-room').disabled = false;
+            $('btn-join-room').textContent = 'Join Room';
+          }
+        } catch (_) {}
+      });
+
+      mqttClient.on('error', () => {
+        clearTimeout(connectTimer);
+        showToast('Could not connect to room ' + roomCode, '⚠️');
+        $('btn-join-room').disabled = false;
+        $('btn-join-room').textContent = 'Join Room';
+      });
+    }
+
+    function handleHostMessage(msg) {
+      if (msg.type === 'JOIN') {
+        const playingCount = state.players.filter((p) => p.team !== 'MOD').length;
+        if (playingCount >= 8) {
+          mqttClient.publish(
+            topicState(roomCode),
+            JSON.stringify({ type: 'ERROR', targetId: msg.id, message: 'Room is full (max 8 players).' })
+          );
+          return;
+        }
+        // Avoid duplicate if re-sent
+        if (!state.players.some((p) => p.id === msg.id)) {
+          const team = getLeastPopulatedTeam();
+          state.players.push({
+            id: msg.id,
+            name: (msg.name || 'Student').slice(0, 20),
+            team,
+            isHost: false
+          });
+          showToast(`${msg.name} joined ${TEAM_META[team].name}!`, '🎉');
+        }
+        broadcastState();
+        render();
+      } else if (msg.type === 'GUESS') {
+        const player = state.players.find((p) => p.id === msg.id);
+        if (!player) return;
+        processGuess(msg.letter, player);
+      } else if (msg.type === 'GUESS_WORD') {
+        const player = state.players.find((p) => p.id === msg.id);
+        if (!player) return;
+        processWordGuess(msg.word, player);
+      }
+    }
+
+    /*************************************************************
+     * 7. GAMEPLAY LOGIC
+     *************************************************************/
+    function startRound() {
+      if (!isHost) return;
+      let word = cleanWord($('setup-secret-word').value);
+      const difficulty = $('setup-difficulty').value;
+      const preset = $('setup-preset').value;
+      const custom = $('setup-custom-category').value.trim();
+      const category = (preset === '__custom__' || custom) ? (custom || 'General') : preset;
+
+      if (!word) {
+        const generated = generateOfflineWord(category, difficulty);
+        word = generated.word;
+        $('setup-secret-word').value = word;
+        $('setup-hint').value = generated.hint || '';
+      }
+
+      state.phase = 'playing';
+      state.difficulty = difficulty;
+      state.category = category;
+      state.word = word;
+      state.hint = $('setup-hint').value.trim();
+      state.wordMask = word.split('').map((ch) => (ch === ' ' ? ' ' : '_'));
+      state.guessedLetters = [];
+      state.wrongLetters = [];
+      state.maxWrong = MAX_TRIES[difficulty] || 6;
+      state.teamTurns = { A: 0, B: 0, C: 0 };
+      state.winnerTeam = null;
+      hintVisibleLocally = false;
+      lastNotifiedTurnKey = '';
+
+      if (!activeTeamKeys().includes(state.turnTeam)) state.turnTeam = 'A';
+
+      $('round-modal').classList.add('hidden');
+      broadcastState();
+      render();
+      showToast('Round started! Good luck teams!', '🎮');
+    }
+
+    function submitGuess(letter) {
+      if (state.phase !== 'playing') return;
+      const upper = letter.toUpperCase();
+      if (!/^[A-Z]$/.test(upper)) return;
+      if (state.guessedLetters.includes(upper)) return;
+
+      const me = state.players.find((p) => p.id === myId);
+      if (!me) return;
+
+      if (isHost) {
+        processGuess(upper, me);
+      } else {
+        // Guests can only guess on their team's turn
+        if (me.team !== state.turnTeam) {
+          showToast(`Wait! It's ${TEAM_META[state.turnTeam].name}'s turn.`, '⏳');
+          return;
+        }
+        mqttClient.publish(
+          topicHost(roomCode),
+          JSON.stringify({ type: 'GUESS', id: myId, letter: upper })
+        );
+      }
+    }
+
+    function submitWordGuess() {
+      if (state.phase !== 'playing') return;
+      const raw = $('guess-word-input').value;
+      const cleaned = cleanWord(raw);
+      if (!cleaned) return showToast('Type a word first!', '✍️');
+
+      const me = state.players.find((p) => p.id === myId);
+      if (!me) return;
+      if ((state.teamTurns?.[state.turnTeam] || 0) > 0) {
+        return showToast('Full-word guess is only available on your first turn!', '⏳');
+      }
+
+      $('guess-word-input').value = '';
+
+      if (isHost) {
+        processWordGuess(cleaned, me);
+      } else {
+        if (me.team !== state.turnTeam) {
+          showToast(`Wait! It's ${TEAM_META[state.turnTeam].name}'s turn.`, '⏳');
+          return;
+        }
+        mqttClient.publish(
+          topicHost(roomCode),
+          JSON.stringify({ type: 'GUESS_WORD', id: myId, word: cleaned })
+        );
+      }
+    }
+
+    function processWordGuess(guessWord, player) {
+      if (state.phase !== 'playing') return;
+      if (player.team !== 'MOD' && player.team !== state.turnTeam) return;
+      if (!state.teamTurns) state.teamTurns = { A: 0, B: 0, C: 0 };
+      if ((state.teamTurns[state.turnTeam] || 0) > 0) return;
+
+      state.teamTurns[state.turnTeam] = (state.teamTurns[state.turnTeam] || 0) + 1;
+
+      if (guessWord === state.word) {
+        state.wordMask = state.word.split('');
+        state.phase = 'won';
+        state.winnerTeam = state.turnTeam;
+        state.scores[state.turnTeam] += 80;
+        showToast(`${TEAM_META[state.turnTeam].name} guessed the full word!`, '🏆');
+      } else {
+        state.wrongLetters.push(`[${guessWord}]`);
+        if (state.wrongLetters.length >= state.maxWrong) {
+          state.phase = 'lost';
+          state.winnerTeam = null;
+        } else {
+          advanceTurn();
+        }
+      }
+
+      broadcastState();
+      render();
+    }
+
+    function processGuess(letter, player) {
+      if (state.phase !== 'playing') return;
+      if (state.guessedLetters.includes(letter)) return;
+
+      // Host moderator can guess anytime; players only on their team turn
+      if (player.team !== 'MOD' && player.team !== state.turnTeam) return;
+
+      if (!state.teamTurns) state.teamTurns = { A: 0, B: 0, C: 0 };
+      state.teamTurns[state.turnTeam] = (state.teamTurns[state.turnTeam] || 0) + 1;
+
+      state.guessedLetters.push(letter);
+
+      const letters = state.word.split('');
+      let hits = 0;
+      letters.forEach((ch, idx) => {
+        if (ch === letter) {
+          state.wordMask[idx] = letter;
+          hits++;
+        }
+      });
+
+      if (hits > 0) {
+        // Award +10 points per matching letter to active team
+        if (state.turnTeam && state.scores[state.turnTeam] !== undefined) {
+          state.scores[state.turnTeam] += hits * 10;
+        }
+        // Check win
+        if (!state.wordMask.includes('_')) {
+          state.phase = 'won';
+          state.winnerTeam = state.turnTeam;
+          state.scores[state.turnTeam] += 50; // Bonus for solving!
+        } else {
+          // One letter at a time: always switch turn even when right
+          advanceTurn();
+        }
+      } else {
+        state.wrongLetters.push(letter);
+        if (state.wrongLetters.length >= state.maxWrong) {
+          state.phase = 'lost';
+          state.winnerTeam = null;
+        } else {
+          advanceTurn();
+        }
+      }
+
+      broadcastState();
+      render();
+    }
+
+    /*************************************************************
+     * 8. RENDER UI
+     *************************************************************/
+    function renderTeams() {
+      const grid = $('teams-grid');
+      const keys = activeTeamKeys();
+      grid.className = keys.length === 3
+        ? 'grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4'
+        : 'grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4';
+
+      grid.innerHTML = keys.map((k) => {
+        const meta = TEAM_META[k];
+        const isTurn = state.phase === 'playing' && state.turnTeam === k;
+        const members = state.players.filter((p) => p.team === k);
+
+        const memberHtml = members.length
+          ? members.map((p) => {
+              const isMe = p.id === myId;
+              return `
+                <button
+                  onclick="${isHost ? `cyclePlayerTeam('${p.id}')` : ''}"
+                  title="${isHost ? 'Click to move player to another team' : p.name}"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${isMe ? meta.badge + ' border-transparent' : 'bg-white text-slate-700 border-slate-200'} ${isHost ? 'hover:opacity-80 cursor-pointer' : 'cursor-default'}">
+                  <span>${escapeHtml(p.name)}${isMe ? ' (You)' : ''}</span>
+                </button>
+              `;
+            }).join('')
+          : '<span class="text-xs italic text-slate-400">No players yet</span>';
+
+        return `
+          <div class="rounded-2xl border ${meta.border} ${meta.bg} p-4 transition-all ${isTurn ? meta.ring : 'shadow-sm'}">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold ${meta.badge}">${meta.name}</span>
+                ${isTurn ? `<span class="text-[11px] font-bold uppercase tracking-wider ${meta.text} animate-pulse">● Your Turn</span>` : ''}
+              </div>
+              <div class="text-2xl font-black ${meta.text}">${state.scores[k]} <span class="text-[11px] font-bold text-slate-500">pts</span></div>
+            </div>
+            <div class="mt-3 flex flex-wrap gap-1.5">${memberHtml}</div>
+          </div>
+        `;
+      }).join('');
+
+      const playingCount = state.players.filter((p) => p.team !== 'MOD').length;
+      $('player-count-label').textContent = `${playingCount} / 8 players`;
+      $('btn-toggle-team-mode').textContent = state.teamMode === 2 ? 'Switch to 3 Teams' : 'Switch to 2 Teams';
+      $('btn-skip-turn').classList.toggle('hidden', state.phase !== 'playing');
+    }
+
+    function renderHangman() {
+      const wrong = state.wrongLetters.length;
+      const max = state.maxWrong;
+
+      // Map wrong count smoothly across 7 SVG parts
+      const parts = ['hm-rope', 'hm-head', 'hm-body', 'hm-larm', 'hm-rarm', 'hm-lleg', 'hm-rleg'];
+      const threshold = parts.length / max;
+      const visibleCount = wrong >= max ? parts.length : Math.floor(wrong * threshold);
+
+      parts.forEach((id, idx) => {
+        $(id).classList.toggle('hidden', idx >= visibleCount);
+      });
+      $('hm-dead-face').classList.toggle('hidden', state.phase !== 'lost');
+
+      $('badge-difficulty').textContent = state.difficulty;
+      $('badge-tries').textContent = `${wrong} / ${max} wrong`;
+
+      $('wrong-letters').innerHTML = wrong
+        ? state.wrongLetters.map((l) => `<span class="px-2 py-0.5 rounded-lg bg-red-50 text-red-600 border border-red-200 font-mono font-bold text-xs line-through">${l}</span>`).join('')
+        : '<span class="text-xs text-slate-300 italic">None yet</span>';
+    }
+
+    function renderWordAndStatus() {
+      $('game-category').textContent = state.category || 'General';
+
+      const banner = $('turn-banner');
+      if (state.phase === 'lobby') {
+        banner.className = 'px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold bg-slate-100 text-slate-600';
+        banner.textContent = 'Lobby — Waiting for Host';
+      } else if (state.phase === 'playing') {
+        const meta = TEAM_META[state.turnTeam];
+        banner.className = `px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold ${meta.badge}`;
+        banner.textContent = `${meta.name}'s Turn`;
+      } else if (state.phase === 'won') {
+        banner.className = 'px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold bg-emerald-600 text-white';
+        banner.textContent = `${TEAM_META[state.winnerTeam].name} Won!`;
+      } else {
+        banner.className = 'px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-extrabold bg-red-600 text-white';
+        banner.textContent = 'Out of Tries!';
+      }
+
+      // Word Mask
+      const maskEl = $('word-mask');
+      if (state.phase === 'lobby') {
+        maskEl.innerHTML = `<p class="text-slate-400 text-sm sm:text-base font-medium text-center">Share the invite link with your students. When ready, the host clicks <strong>Start Round</strong>!</p>`;
+      } else {
+        maskEl.innerHTML = state.wordMask.map((ch) => {
+          if (ch === ' ') return `<span class="w-4 sm:w-6"></span>`;
+          const revealed = ch !== '_';
+          return `
+            <span class="w-9 h-12 sm:w-12 sm:h-14 rounded-xl border-b-4 flex items-center justify-center font-mono text-2xl sm:text-3xl font-black transition-all ${
+              revealed
+                ? 'bg-indigo-50 border-indigo-500 text-indigo-900 shadow-sm'
+                : 'bg-slate-50 border-slate-300 text-transparent'
+            }">${revealed ? ch : '_'}</span>
+          `;
+        }).join('');
+      }
+
+      // Hint
+      const hasHint = state.phase === 'playing' && state.hint;
+      $('hint-container').classList.toggle('hidden', !hasHint);
+      $('hint-container').classList.toggle('flex', !!hasHint);
+      $('hint-text').textContent = state.hint || '';
+      $('hint-text').classList.toggle('hidden', !hintVisibleLocally);
+      $('btn-toggle-hint').textContent = hintVisibleLocally ? '🙈 Hide Hint' : '💡 Show Hint';
+
+      // First-turn full word guess box
+      const me = state.players.find((p) => p.id === myId);
+      const isMyTurn = state.phase === 'playing' && me && (me.team === state.turnTeam || (isHost && me.team === 'MOD'));
+      const isFirstTurnForTeam = (state.teamTurns?.[state.turnTeam] || 0) === 0;
+      const showWordGuess = isMyTurn && isFirstTurnForTeam;
+      $('guess-word-container').classList.toggle('hidden', !showWordGuess);
+      $('guess-word-container').classList.toggle('flex', !!showWordGuess);
+
+      // Pop up "Your Turn!" toast whenever it becomes this player's turn
+      const turnKey = `${state.phase}-${state.turnTeam}-${state.guessedLetters.length}-${state.wrongLetters.length}`;
+      if (state.phase === 'playing' && me && me.team === state.turnTeam && turnKey !== lastNotifiedTurnKey) {
+        lastNotifiedTurnKey = turnKey;
+        showToast(`It's your turn (${TEAM_META[state.turnTeam].name})! Pick a letter${isFirstTurnForTeam ? ' or guess the full word' : ''}.`, '👉');
+      }
+    }
+
+    function renderKeyboard() {
+      const kb = $('keyboard');
+      const me = state.players.find((p) => p.id === myId);
+      const canGuess = state.phase === 'playing' && me && (me.team === state.turnTeam || (isHost && me.team === 'MOD'));
+
+      const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+      kb.innerHTML = letters.map((l) => {
+        const guessed = state.guessedLetters.includes(l);
+        const isWrong = state.wrongLetters.includes(l);
+        const isCorrect = guessed && !isWrong;
+
+        let cls = 'bg-slate-100 hover:bg-indigo-100 hover:text-indigo-700 text-slate-800 border-slate-200';
+        if (isCorrect) cls = 'bg-emerald-500 text-white border-emerald-600 cursor-default';
+        else if (isWrong) cls = 'bg-red-100 text-red-500 border-red-200 line-through opacity-75 cursor-default';
+        else if (!canGuess) cls = 'bg-slate-50 text-slate-300 border-slate-100 cursor-not-allowed';
+
+        return `
+          <button
+            onclick="submitGuess('${l}')"
+            ${guessed || !canGuess ? 'disabled' : ''}
+            class="key-btn h-10 sm:h-11 rounded-xl border font-bold text-sm sm:text-base shadow-sm ${cls}">
+            ${l}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderModal() {
+      const show = state.phase === 'won' || state.phase === 'lost';
+      $('round-modal').classList.toggle('hidden', !show);
+      if (!show) return;
+
+      if (state.phase === 'won') {
+        $('modal-emoji').textContent = '🎉';
+        $('modal-title').textContent = `${TEAM_META[state.winnerTeam].name} Wins!`;
+        $('modal-subtitle').textContent = 'Great teamwork! +50 bonus points awarded.';
+      } else {
+        $('modal-emoji').textContent = '😅';
+        $('modal-title').textContent = 'Round Over!';
+        $('modal-subtitle').textContent = 'Nobody solved the word in time.';
+      }
+
+      $('modal-word').textContent = state.word || state.wordMask.join('');
+
+      const keys = activeTeamKeys();
+      $('modal-scores').className = keys.length === 3 ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2';
+      $('modal-scores').innerHTML = keys.map((k) => `
+        <div class="rounded-xl p-2.5 border ${TEAM_META[k].border} ${TEAM_META[k].bg}">
+          <div class="text-[11px] font-bold ${TEAM_META[k].text}">${TEAM_META[k].name}</div>
+          <div class="text-xl font-black text-slate-900">${state.scores[k]}</div>
+        </div>
+      `).join('');
+
+      $('modal-host-actions').classList.toggle('hidden', !isHost);
+      $('modal-host-actions').classList.toggle('flex', isHost);
+      $('modal-guest-note').classList.toggle('hidden', isHost);
+    }
+
+    function render() {
+      renderTeams();
+      renderHangman();
+      renderWordAndStatus();
+      renderKeyboard();
+      renderModal();
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    /*************************************************************
+     * 9. EVENT LISTENERS & INITIALIZATION
+     *************************************************************/
+    window.addEventListener('DOMContentLoaded', () => {
+      // Auto-detect ?room=CODE from shared invite link
+      const params = new URLSearchParams(window.location.search);
+      const roomParam = params.get('room');
+      if (roomParam) {
+        $('join-code').value = roomParam.toUpperCase();
+        $('invite-detected-note').classList.remove('hidden');
+        // Hide Host card and center Join card for invitees
+        $('host-card').classList.add('hidden');
+        $('view-landing').classList.remove('md:grid-cols-2');
+        $('view-landing').classList.add('max-w-md', 'mx-auto', 'w-full');
+        $('join-name').focus();
+      }
+
+      // Landing actions
+      $('btn-create-room').addEventListener('click', createRoom);
+      $('btn-join-room').addEventListener('click', joinRoom);
+
+      // Header actions
+      $('btn-copy-link-header').addEventListener('click', () => copyTextFallback(buildInviteUrl()));
+      $('btn-leave-room').addEventListener('click', () => window.location.href = window.location.pathname);
+
+      // Host controls
+      $('btn-generate-word').addEventListener('click', handleGenerateWord);
+      $('btn-start-round').addEventListener('click', startRound);
+      $('setup-preset').addEventListener('change', () => {
+        if ($('setup-preset').value !== '__custom__') {
+          $('setup-custom-category').value = '';
+          handleGenerateWord();
+        } else {
+          $('setup-custom-category').focus();
+        }
+      });
+
+      $('btn-toggle-team-mode').addEventListener('click', () => {
+        state.teamMode = state.teamMode === 2 ? 3 : 2;
+        rebalanceAllPlayers(false);
+        broadcastState();
+        render();
+        showToast(`Switched to ${state.teamMode} Teams!`, '👥');
+      });
+
+      $('btn-shuffle-teams').addEventListener('click', () => {
+        rebalanceAllPlayers(true);
+        broadcastState();
+        render();
+        showToast('Teams shuffled!', '🔀');
+      });
+
+      $('btn-skip-turn').addEventListener('click', () => {
+        advanceTurn();
+        broadcastState();
+        render();
+      });
+
+      // Hint toggle
+      $('btn-toggle-hint').addEventListener('click', () => {
+        hintVisibleLocally = !hintVisibleLocally;
+        renderWordAndStatus();
+      });
+
+      // First-turn full word guess
+      $('btn-guess-word').addEventListener('click', submitWordGuess);
+      $('guess-word-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') submitWordGuess();
+      });
+
+      // End-of-round modal actions
+      $('btn-modal-next').addEventListener('click', () => {
+        state.phase = 'lobby';
+        $('round-modal').classList.add('hidden');
+        handleGenerateWord();
+        broadcastState();
+        render();
+        showToast('Ready for the next round! Click Start Round when set.', '✨');
+      });
+
+      $('btn-modal-rematch').addEventListener('click', () => {
+        state.scores = { A: 0, B: 0, C: 0 };
+        state.phase = 'lobby';
+        $('round-modal').classList.add('hidden');
+        handleGenerateWord();
+        broadcastState();
+        render();
+        showToast('Scores reset for a rematch!', '🔄');
+      });
+
+      $('btn-modal-close').addEventListener('click', () => {
+        $('round-modal').classList.add('hidden');
+      });
+
+      // Physical keyboard support
+      window.addEventListener('keydown', (e) => {
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+        if (state.phase === 'playing' && /^[a-zA-Z]$/.test(e.key)) {
+          submitGuess(e.key.toUpperCase());
+        }
+      });
+    });
+  </script>
+</body>
+</html>
